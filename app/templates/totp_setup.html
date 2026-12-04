@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Ikki faktorli himoya · Dorixona{% endblock %}
+{% block content %}
+<section class="form-card">
+  <p class="eyebrow">HISOB XAVFSIZLIGI</p>
+  <h1>Ikki faktorli autentifikatsiya</h1>
+  {% if enabled %}
+  <div class="notice success">TOTP 2FA yoqilgan. Zaxira kodlarini xavfsiz joyda saqlang.</div>
+  <form method="post" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="rotate_backup_codes">
+    <label>Zaxira kodlarini yangilash uchun amaldagi TOTP kodi
+      <input name="totp_code" inputmode="numeric" autocomplete="one-time-code" required>
+    </label>
+    <button class="button secondary" type="submit">Zaxira kodlarini yangilash</button>
+  </form>
+  {% if g.user.role == 'patient' and not g.user.is_platform_admin %}
+  <form method="post" action="{{ url_for('auth.totp_disable') }}" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>O‘chirish uchun amaldagi TOTP kodi <input name="totp_code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button class="button secondary" type="submit">Ixtiyoriy 2FA’ni o‘chirish</button>
+  </form>
+  {% endif %}
+  {% else %}
+  <p>Authenticator ilovasida QR kodni skanerlang, so‘ng 6 xonali kodni tasdiqlang.</p>
+  <div class="qr"><img alt="TOTP uchun QR kod" src="data:image/png;base64,{{ qr_data }}"></div>
+  <details><summary>QR kod ishlamasa maxfiy kalitni ko‘rish</summary><code>{{ g.user.totp_secret }}</code></details>
+  <form method="post" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Tasdiqlash kodi <input name="totp_code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button class="button" type="submit">2FA’ni yoqish</button>
+  </form>
+  {% endif %}
+  {% if backup_codes %}
+  <div class="notice warning">
+    <strong>Zaxira kodlari — bir martalik, hozir saqlang:</strong>
+    <ul class="code-list">{% for code in backup_codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

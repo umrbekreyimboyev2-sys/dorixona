@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Retseptlar · Dorixona{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">TIBBIY YOZUVLAR</p><h1>Retseptlar</h1></div></div>
+{% if g.user.role == 'doctor' %}
+<section class="panel">
+  <h2>Yangi retsept</h2>
+  {% if not g.user.totp_enabled %}
+  <div class="notice warning">Retsept yozishdan oldin <a href="{{ url_for('auth.totp_setup') }}">TOTP 2FA’ni yoqing</a>.</div>
+  {% endif %}
+  <form method="post" class="grid-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Bemor <select name="patient_identifier" required><option value="">Bemorni tanlang</option>{% for patient in patients %}<option value="{{ patient.phone_number or patient.email }}">{{ patient.name }} · {{ patient.phone_number or patient.email or 'Telefon raqami yo‘q' }}</option>{% endfor %}</select></label>
+    <label>Dori nomi <input name="medicine" maxlength="160" required></label>
+    <label>Doza <input name="dosage" maxlength="160" required></label>
+    <label>Qo‘llash bo‘yicha ko‘rsatma <input name="instructions" maxlength="1000"></label>
+    <label>TOTP kodi <input name="totp_code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button class="button" type="submit">TOTP bilan tasdiqlab yozish</button>
+  </form>
+</section>
+{% endif %}
+<section class="panel">
+  {% if not prescriptions %}<p class="muted">Ko‘rsatiladigan retsept topilmadi.</p>{% else %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Dori / doza</th><th>Bemor</th><th>Shifokor</th><th>Holat</th><th>Sana</th><th>Amal</th></tr></thead>
+    <tbody>{% for p in prescriptions %}
+    <tr>
+      <td><strong>{{ p.medicine }}</strong><br><span class="muted">{{ p.dosage }}</span>{% if p.instructions %}<br><small>{{ p.instructions }}</small>{% endif %}</td>
+      <td>{{ p.patient.name }}</td><td>{{ p.doctor.name }}</td>
+      <td><span class="status {{ 'cancelled' if p.cancelled_at else p.status }}">{% if p.cancelled_at %}Bekor qilingan{% elif p.status == 'dispensed' %}Berildi{% else %}Faol{% endif %}</span></td>
+      <td>{{ p.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td><a href="{{ url_for('main.prescription_detail', prescription_id=p.id) }}">Tafsilot</a>
+        {% if g.user.role == 'pharmacist' and p.status == 'active' and not p.cancelled_at %}
+        <form method="post" action="{{ url_for('main.dispense_prescription', prescription_id=p.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="button small" type="submit">Berildi deb belgilash</button>
+        </form>
+        {% elif p.dispensed_at %}<small>{{ p.dispensed_at.strftime('%Y-%m-%d %H:%M') }}</small>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Bosh sahifa · Dorixona{% endblock %}
+{% block content %}
+<section class="welcome">
+  <p class="eyebrow">SHAXSIY ISH JOYI</p>
+  <h1>Salom, {{ user.name }}</h1>
+  <p class="muted">{{ user.phone_number or user.email or 'Telefon raqami kiritilmagan' }} · <span class="role">{{ 'Platform administrator' if user.is_platform_admin else {'patient':'Bemor','doctor':'Shifokor','pharmacist':'Farmatsevt'}.get(user.role, user.role) }}</span></p>
+</section>
+<section class="cards">
+  <a class="tile" href="{{ url_for('main.prescriptions') }}"><span class="tile-icon">Rx</span><strong>Retseptlar</strong><span>Ruxsatingiz doirasida retseptlarni ko‘rish va boshqarish</span></a>
+  <a class="tile" href="{{ url_for('auth.totp_setup') }}"><span class="tile-icon">2F</span><strong>Ikki faktorli himoya</strong><span>{% if user.totp_enabled %}Yoqilgan{% else %}Sozlash{% endif %}</span></a>
+  {% if user.is_platform_admin %}
+  <a class="tile" href="{{ url_for('main.admin_users') }}"><span class="tile-icon">RB</span><strong>Rollar</strong><span>Foydalanuvchi huquqlarini boshqarish</span></a>
+  {% endif %}
+</section>
+<section class="panel">
+  <h2>Hisob xavfsizligi</h2>
+  <p>Oxirgi 30 daqiqa faolsizlikdan so‘ng sessiya tugaydi. “Barcha qurilmalardan chiqish” tugmasi barcha faol sessiyalarni serverda bekor qiladi.</p>
+  <form method="post" action="{{ url_for('auth.logout_all') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="button secondary" type="submit">Barcha qurilmalardan chiqish</button>
+  </form>
+</section>
+{% endblock %}

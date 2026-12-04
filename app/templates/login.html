@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Kirish · Dorixona{% endblock %}
+{% block content %}
+<section class="form-card narrow">
+  <p class="eyebrow">XUSH KELIBSIZ</p>
+  <h1>Tizimga kirish</h1>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <fieldset class="role-picker">
+      <legend>Siz tizimga kim sifatida kirmoqchisiz?</legend>
+      <div class="role-options">
+        <label class="role-option"><input type="radio" name="role" value="patient" checked><span class="role-icon" aria-hidden="true">👤</span><strong>Bemor</strong></label>
+        <label class="role-option"><input type="radio" name="role" value="doctor"><span class="role-icon" aria-hidden="true">🩺</span><strong>Shifokor</strong></label>
+        <label class="role-option"><input type="radio" name="role" value="pharmacist"><span class="role-icon" aria-hidden="true">💊</span><strong>Dorixonachi</strong></label>
+      </div>
+    </fieldset>
+    <label>Telefon raqami <input type="text" name="identifier" inputmode="tel" autocomplete="username" placeholder="+998 90 123 45 67" required></label>
+    <p class="hint">Telefon qo‘shilmagan eski hisoblar email manzili bilan ham kira oladi.</p>
+    <label>Parol <input type="password" name="password" autocomplete="current-password" required></label>
+    <label>TOTP / zaxira kodi <input name="totp_code" inputmode="numeric" autocomplete="one-time-code" placeholder="2FA yoqilgan bo‘lsa kiriting"></label>
+    <button class="button full" type="submit">Kirish</button>
+  </form>
+  <div class="form-links"><a href="{{ url_for('auth.forgot_password') }}">Parolni unutdingizmi?</a><a href="{{ url_for('auth.register') }}">Hisob yaratish</a></div>
+  <div class="separator"><span>yoki</span></div>
+  <a class="button google full" id="google-login" data-base-url="{{ url_for('auth.google_login') }}" href="{{ url_for('auth.google_login', role='patient') }}">Tanlangan rol bilan Google orqali kirish</a>
+</section>
+<script>
+  const googleLogin = document.getElementById("google-login");
+  document.querySelectorAll('input[name="role"]').forEach((input) => {
+    input.addEventListener("change", () => {
+      const selectedRole = document.querySelector('input[name="role"]:checked').value;
+      googleLogin.href = `${googleLogin.dataset.baseUrl}?role=${encodeURIComponent(selectedRole)}`;
+    });
+  });
+</script>
+{% endblock %}

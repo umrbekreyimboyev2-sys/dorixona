@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Xatolik {{ code }} · Dorixona{% endblock %}
+{% block content %}
+<section class="form-card narrow">
+  <p class="eyebrow">SO‘ROV BAJARILMADI · {{ code }}</p>
+  <h1>Ruxsat yo‘q yoki so‘rov yaroqsiz</h1>
+  <p>{{ message }}</p>
+  <a class="button" href="{{ url_for('main.home') }}">Bosh sahifaga qaytish</a>
+</section>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Ro‘yxatdan o‘tish · Dorixona{% endblock %}
+{% block content %}
+<section class="form-card narrow">
+  <p class="eyebrow">YANGI HISOB</p>
+  <h1>Ro‘yxatdan o‘tish</h1>
+  <p class="muted">Telefon raqami SMS orqali hozircha tasdiqlanmaydi. Shifokor va dorixonachi hisoblari administrator tasdig‘idan keyin faollashadi.</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Ism-familiya <input name="name" maxlength="120" autocomplete="name" required></label>
+    <fieldset class="role-picker">
+      <legend>Hisob turini tanlang</legend>
+      <div class="role-options">
+        <label class="role-option"><input type="radio" name="role" value="patient" checked><span class="role-icon" aria-hidden="true">👤</span><strong>Bemor</strong></label>
+        <label class="role-option"><input type="radio" name="role" value="doctor"><span class="role-icon" aria-hidden="true">🩺</span><strong>Shifokor</strong></label>
+        <label class="role-option"><input type="radio" name="role" value="pharmacist"><span class="role-icon" aria-hidden="true">💊</span><strong>Dorixonachi</strong></label>
+      </div>
+    </fieldset>
+    <label>Telefon raqami <input type="tel" name="phone_number" inputmode="tel" autocomplete="tel" placeholder="+998 90 123 45 67" required></label>
+    <label>Tiklash emaili (ixtiyoriy) <input type="email" name="recovery_email" maxlength="254" autocomplete="email"></label>
+    <p class="hint">SMS tiklash Eskiz integratsiyasi tayyor bo‘lguncha mavjud emas. Tiklash emaili kiritilmasa, administrator yordamiga murojaat qiling.</p>
+    <label>Parol <input type="password" name="password" minlength="10" autocomplete="new-password" required></label>
+    <p class="hint">Kamida 10 belgi; keng tarqalgan parollardan foydalanmang.</p>
+    <button class="button full" type="submit">Hisob yaratish</button>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}2FA tasdiqlash · Dorixona{% endblock %}
+{% block content %}
+<section class="form-card narrow">
+  <p class="eyebrow">GOOGLE KIRISHI</p>
+  <h1>Ikki faktorli tasdiqlash</h1>
+  <p class="muted">Authenticator ilovasidagi TOTP kodini yoki zaxira kodini kiriting.</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>TOTP / zaxira kodi <input name="totp_code" autocomplete="one-time-code" required autofocus></label>
+    <button class="button full" type="submit">Tasdiqlash</button>
+  </form>
+</section>
+{% endblock %}

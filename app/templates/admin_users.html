@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Foydalanuvchilar · Dorixona{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">ADMINISTRATOR</p><h1>Foydalanuvchilar va rollar</h1></div></div>
+<section class="panel">
+  <p class="muted">Mavjud hisobga telefon bog‘lashdan oldin foydalanuvchi shaxsini administrator tashqi tartibda tekshirishi kerak. SMS tasdiqlash yoqilmagan; telefon bog‘lash va xodim rolini tasdiqlash uchun yaqinda tasdiqlangan TOTP sessiyasi kerak.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Foydalanuvchi</th><th>Holat</th><th>Domain roli</th><th>Rol so‘rovi</th><th>Platform admin</th><th>2FA</th><th>Boshqaruv</th></tr></thead>
+    <tbody>{% for item in users %}
+    <tr><td>{{ item.name }}<br><small class="muted">{{ item.phone_number or item.email or 'Telefon raqami yo‘q' }}</small>
+      {% if item.recovery_email %}<br><small class="muted">Tiklash: {{ item.recovery_email }}</small>{% endif %}</td>
+      <td>{{ 'Tasdiq kutilmoqda' if item.requested_role else ('Faol' if item.is_active else 'Bloklangan') }}</td>
+      <td><span class="role">{{ item.role }}</span></td>
+      <td>{% if item.requested_role %}<span class="pending-role">Kutilmoqda: {{ 'Shifokor' if item.requested_role == 'doctor' else 'Dorixonachi' }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{{ 'Ha' if item.is_platform_admin else 'Yo‘q' }}</td>
+      <td>{{ 'Yoqilgan' if item.totp_enabled else 'O‘chiq' }}</td>
+      <td>{% if item.id == g.user.id %}<span class="muted">O‘z rolingizni yoki holatingizni o‘zgartira olmaysiz</span>{% else %}
+        {% if item.requested_role %}
+        <form method="post" action="{{ url_for('main.approve_requested_role', user_id=item.id) }}" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="button small" type="submit">Rol so‘rovini tasdiqlash</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('main.update_user_status', user_id=item.id) }}" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="is_active" value="{{ 'false' if item.is_active else 'true' }}">
+          <button class="button small secondary" type="submit">{{ 'Bloklash' if item.is_active else 'Faollashtirish' }}</button>
+        </form>
+        {% if not item.requested_role %}
+        <form method="post" action="{{ url_for('main.update_user_role', user_id=item.id) }}" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <select name="role">{% for role in roles %}<option value="{{ role }}" {% if role == item.role %}selected{% endif %}>{{ role }}</option>{% endfor %}</select>
+          <button class="button small" type="submit">Saqlash</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('main.update_platform_admin', user_id=item.id) }}" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="is_platform_admin" value="{{ 'false' if item.is_platform_admin else 'true' }}">
+          <button class="button small secondary" type="submit">{{ 'Admin huquqini bekor qilish' if item.is_platform_admin else 'Platform admin qilish' }}</button>
+        </form>
+        <form method="post" action="{{ url_for('main.link_user_phone', user_id=item.id) }}" class="phone-link-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label>Telefon raqamini bog‘lash <input type="tel" name="phone_number" value="{{ item.phone_number or '' }}" placeholder="+998 90 123 45 67" required></label>
+          <button class="button small secondary" type="submit">Saqlash</button>
+        </form>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+<section class="panel">
+  <h2>Shifokor-bemor biriktiruvlari</h2>
+  {% if doctors and patients %}
+  <form method="post" action="{{ url_for('main.assign_doctor_patient') }}" class="grid-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Shifokor <select name="doctor_id" required>
+      {% for doctor in doctors %}<option value="{{ doctor.id }}">{{ doctor.name }} · {{ doctor.phone_number or doctor.email }}</option>{% endfor %}
+    </select></label>
+    <label>Bemor <select name="patient_id" required>
+      {% for patient in patients %}<option value="{{ patient.id }}">{{ patient.name }} · {{ patient.phone_number or patient.email }}</option>{% endfor %}
+    </select></label>
+    <button class="button" type="submit">Biriktirish</button>
+  </form>
+  {% else %}<p class="muted">Biriktirish uchun shifokor va bemor hisoblari kerak.</p>{% endif %}
+  {% if assignments %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Shifokor</th><th>Bemor</th><th>Amal</th></tr></thead>
+    <tbody>{% for assignment in assignments %}
+    <tr><td>{{ assignment.doctor.name }}</td><td>{{ assignment.patient.name }}</td><td>
+      <form method="post" action="{{ url_for('main.remove_doctor_patient', assignment_id=assignment.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="button small secondary" type="submit">Bekor qilish</button>
+      </form>
+    </td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">Biriktiruvlar hali yo‘q.</p>{% endif %}
+</section>
+{% endblock %}

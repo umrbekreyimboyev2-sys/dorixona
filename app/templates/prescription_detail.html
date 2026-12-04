@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Retsept tafsiloti · Dorixona{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><p class="eyebrow">TIBBIY YOZUV</p><h1>Retsept tafsiloti</h1></div>
+  <a class="button secondary" href="{{ url_for('main.prescriptions') }}">Retseptlar ro‘yxatiga qaytish</a>
+</div>
+<section class="panel">
+  <dl class="detail-list">
+    <dt>Dori</dt><dd>{{ prescription.medicine }}</dd>
+    <dt>Doza</dt><dd>{{ prescription.dosage }}</dd>
+    <dt>Ko‘rsatmalar</dt><dd>{{ prescription.instructions or 'Ko‘rsatma yo‘q' }}</dd>
+    <dt>Bemor</dt><dd>{{ prescription.patient.name }}</dd>
+    <dt>Shifokor</dt><dd>{{ prescription.doctor.name }}</dd>
+    <dt>Holat</dt><dd>{% if prescription.cancelled_at %}Bekor qilingan{% elif prescription.status == 'dispensed' %}Berildi{% else %}Faol{% endif %}</dd>
+    <dt>Yaratildi</dt><dd>{{ prescription.created_at.strftime('%Y-%m-%d %H:%M') }}</dd>
+    {% if prescription.cancelled_at %}
+    <dt>Bekor qilindi</dt><dd>{{ prescription.cancelled_at.strftime('%Y-%m-%d %H:%M') }}</dd>
+    <dt>Sabab</dt><dd>{{ prescription.cancellation_reason }}</dd>
+    {% endif %}
+    {% if prescription.dispensed_at %}
+    <dt>Berildi</dt><dd>{{ prescription.dispensed_at.strftime('%Y-%m-%d %H:%M') }}</dd>
+    {% endif %}
+  </dl>
+  {% if g.user.role == 'pharmacist' and prescription.status == 'active' and not prescription.cancelled_at %}
+  <form method="post" action="{{ url_for('main.dispense_prescription', prescription_id=prescription.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="button" type="submit">Berildi deb belgilash</button>
+  </form>
+  {% endif %}
+</section>
+{% if can_cancel %}
+<section class="panel">
+  <h2>Retseptni bekor qilish</h2>
+  {% if not g.user.totp_enabled %}
+  <div class="notice warning">Bekor qilishdan oldin <a href="{{ url_for('auth.totp_setup') }}">TOTP 2FA’ni yoqing</a>.</div>
+  {% else %}
+  <form method="post" action="{{ url_for('main.cancel_prescription', prescription_id=prescription.id) }}" class="grid-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Bekor qilish sababi <input name="reason" maxlength="500" required></label>
+    <label>TOTP kodi <input name="totp_code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button class="button secondary" type="submit">Retseptni bekor qilish</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% if can_edit %}
+<section class="panel">
+  <h2>Retseptni tahrirlash</h2>
+  {% if not g.user.totp_enabled %}
+  <div class="notice warning">Tahrirlashdan oldin <a href="{{ url_for('auth.totp_setup') }}">TOTP 2FA’ni yoqing</a>.</div>
+  {% else %}
+  <form method="post" action="{{ url_for('main.edit_prescription', prescription_id=prescription.id) }}" class="grid-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Dori nomi <input name="medicine" maxlength="160" value="{{ prescription.medicine }}" required></label>
+    <label>Doza <input name="dosage" maxlength="160" value="{{ prescription.dosage }}" required></label>
+    <label>Qo‘llash bo‘yicha ko‘rsatma <input name="instructions" maxlength="1000" value="{{ prescription.instructions }}"></label>
+    <label>TOTP kodi <input name="totp_code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button class="button" type="submit">TOTP bilan saqlash</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

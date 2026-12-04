@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Dorixona retsept tizimi{% endblock %}
+{% block content %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">FOYDALANISHLARNI BOSHQARISH · 12-VARIANT</p>
+    <h1>Retseptlarni xavfsiz boshqarish</h1>
+    <p>Bemorlar o‘z retseptlarini ko‘radi. Shifokorlar TOTP bilan tasdiqlab retsept yozadi. Farmatsevt retseptni faqat bir marta berilgan deb belgilaydi.</p>
+    <div class="actions">
+      <a class="button" href="{{ url_for('auth.login') }}">Tizimga kirish</a>
+      <a class="button secondary" href="{{ url_for('auth.register') }}">Bemor sifatida ro‘yxatdan o‘tish</a>
+    </div>
+  </div>
+  <div class="hero-card">
+    <strong>Himoya qatlamlari</strong>
+    <ul><li>Argon2id parol xeshi</li><li>Server sessiyasi va CSRF himoyasi</li><li>RBAC + obyekt egaligi</li><li>Bir martalik retsept berish</li></ul>
+  </div>
+</section>
+{% endblock %}

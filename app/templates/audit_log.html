@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Audit jurnali · Dorixona{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">XAVFSIZLIK</p><h1>Audit jurnali</h1></div></div>
+<section class="panel">
+  <p class="muted">Oxirgi 200 ta hodisa. Jurnalda parol, sessiya tokeni, TOTP yoki tiklash tokeni saqlanmaydi.</p>
+  <div class="table-wrap"><table><thead><tr><th>Vaqt (UTC)</th><th>Foydalanuvchi ID</th><th>Amal bajaruvchi</th><th>IP</th><th>Hodisa</th><th>Natija</th><th>Tafsilot</th></tr></thead>
+  <tbody>{% for event in events %}<tr><td>{{ event.occurred_at.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ event.user_id or '—' }}</td><td>{{ event.actor_id or '—' }}</td><td>{{ event.ip_address }}</td><td>{{ event.event }}</td><td>{{ event.result }}</td><td>{{ event.details }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endblock %}

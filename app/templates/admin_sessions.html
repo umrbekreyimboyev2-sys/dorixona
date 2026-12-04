@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Faol sessiyalar · Dorixona{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="eyebrow">ADMINISTRATOR</p><h1>Faol sessiyalar</h1></div></div>
+<section class="panel">
+  <p class="muted">Bekor qilinmagan, 30 daqiqada faol bo‘lgan va absolyut muddati tugamagan sessiyalar. Xom cookie tokeni ko‘rsatilmaydi.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Foydalanuvchi</th><th>Rol</th><th>Boshlangan</th><th>Oxirgi faollik</th><th>Muddati</th></tr></thead>
+    <tbody>{% for item in sessions %}<tr>
+      <td>{{ item.user.name }}<br><small class="muted">{{ item.user.phone_number or item.user.email or 'Telefon raqami yo‘q' }}</small></td>
+      <td>{{ item.user.role }}</td>
+      <td>{{ item.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ item.last_seen_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ item.expires_at.strftime('%Y-%m-%d %H:%M') }}</td>
+    </tr>{% else %}<tr><td colspan="5" class="muted">Faol sessiya yo‘q.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endblock %}

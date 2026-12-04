@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Dorixona retsept tizimi{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('main.home') }}">Dorixona <span>Retsept tizimi</span></a>
+    {% if g.user %}
+    <nav>
+      {% if g.user.must_change_password %}
+      <a href="{{ url_for('auth.change_password') }}">Parolni almashtirish</a>
+      {% elif g.user.is_platform_admin and not g.user.totp_enabled %}
+      <a href="{{ url_for('auth.totp_setup') }}">2FA sozlash</a>
+      {% else %}
+      <a href="{{ url_for('main.dashboard') }}">Bosh sahifa</a>
+      <a href="{{ url_for('main.prescriptions') }}">Retseptlar</a>
+      <a href="{{ url_for('auth.totp_setup') }}">2FA</a>
+      {% if g.user.is_platform_admin %}
+      <a href="{{ url_for('main.admin_users') }}">Foydalanuvchilar</a>
+      <a href="{{ url_for('main.admin_sessions') }}">Sessiyalar</a>
+      <a href="{{ url_for('main.audit_log') }}">Audit</a>
+      {% endif %}
+      {% endif %}
+      <form class="inline" method="post" action="{{ url_for('auth.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="link-button" type="submit">Chiqish</button>
+      </form>
+    </nav>
+    {% else %}
+    <nav><a href="{{ url_for('auth.login') }}">Kirish</a><a href="{{ url_for('auth.register') }}">Ro‘yxatdan o‘tish</a></nav>
+    {% endif %}
+  </header>
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+      <div class="notice {{ category }}">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer>O‘quv loyihasi · Kirish huquqlari server tomonida tekshiriladi</footer>
+</body>
+</html>
