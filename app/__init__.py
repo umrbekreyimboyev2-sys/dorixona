@@ -11,7 +11,7 @@ import click
 from authlib.integrations.flask_client import OAuth
 from dotenv import load_dotenv
 from flask import Flask, render_template
-from sqlalchemy import inspect, text
+from sqlalchemy import column, inspect, literal, select, table, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import SecurityError
 
@@ -39,26 +39,84 @@ from .security import (
 )
 
 oauth = OAuth()
+_USER_LOOKUP_TABLE = table(
+    "user",
+    column("id"),
+    column("phone_number"),
+    column("is_platform_admin"),
+)
+
+
+def _normalize_database_url(database_url):
+    """Ensure Postgres URLs use the psycopg v3 SQLAlchemy driver."""
+    if database_url.startswith("postgres://"):
+        return "postgresql+psycopg://" + database_url[len("postgres://") :]
+    if database_url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + database_url[len("postgresql://") :]
+    return database_url
+
+
+def _seed_domain_roles():
+    """Ensure the three fixed clinical domain roles exist."""
+    role_descriptions = {
+        "patient": "Bemor: faqat o‘z retseptlarini ko‘rish.",
+        "doctor": "Shifokor: biriktirilgan bemorlar uchun retsept yozish.",
+        "pharmacist": "Farmatsevt: retseptni bir marta berilgan deb belgilash.",
+    }
+    for role_name, description in role_descriptions.items():
+        if Role.query.filter_by(name=role_name).first() is None:
+            db.session.add(Role(name=role_name, description=description))
+    db.session.flush()
 
 
 def create_app(test_config=None):
     load_dotenv()
     app = Flask(__name__, instance_relative_config=True)
+    is_vercel = os.environ.get("VERCEL") == "1"
+    vercel_host = (
+        os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")
+        or os.environ.get("VERCEL_URL")
+        or ""
+    ).strip()
+    default_public_origin = (
+        f"https://{vercel_host}" if is_vercel and vercel_host else "http://localhost:5000"
+    )
+    if "TRUSTED_HOSTS" in os.environ:
+        default_trusted_hosts = [
+            host.strip()
+            for host in os.environ.get("TRUSTED_HOSTS", "").split(",")
+            if host.strip()
+        ]
+    elif is_vercel:
+        vercel_hosts = [
+            os.environ.get("VERCEL_URL", "").strip(),
+            os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", "").strip(),
+            os.environ.get("VERCEL_BRANCH_URL", "").strip(),
+        ]
+        default_trusted_hosts = list(dict.fromkeys(h for h in vercel_hosts if h)) or [
+            "localhost",
+            "127.0.0.1",
+        ]
+    else:
+        default_trusted_hosts = ["localhost", "127.0.0.1"]
+    default_cookie_secure = (
+        os.environ.get("COOKIE_SECURE", "true" if is_vercel else "false").lower()
+        == "true"
+    )
+    default_database_url = _normalize_database_url(
+        os.environ.get(
+            "DATABASE_URL", "sqlite:///" + os.path.join(app.instance_path, "pharmacy.db")
+        )
+    )
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("SECRET_KEY"),
-        PUBLIC_ORIGIN=os.environ.get("PUBLIC_ORIGIN", "http://localhost:5000").rstrip("/"),
-        TRUSTED_HOSTS=[
-            host.strip()
-            for host in os.environ.get("TRUSTED_HOSTS", "localhost,127.0.0.1").split(",")
-            if host.strip()
-        ],
-        SQLALCHEMY_DATABASE_URI=os.environ.get(
-            "DATABASE_URL", "sqlite:///" + os.path.join(app.instance_path, "pharmacy.db")
-        ),
+        PUBLIC_ORIGIN=os.environ.get("PUBLIC_ORIGIN", default_public_origin).rstrip("/"),
+        TRUSTED_HOSTS=default_trusted_hosts,
+        SQLALCHEMY_DATABASE_URI=default_database_url,
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
-        COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "false").lower() == "true",
+        COOKIE_SECURE=default_cookie_secure,
         SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "false").lower() == "true",
+        SESSION_COOKIE_SECURE=default_cookie_secure,
         SESSION_COOKIE_SAMESITE="Lax",
         GOOGLE_CLIENT_ID=os.environ.get("GOOGLE_CLIENT_ID", ""),
         GOOGLE_CLIENT_SECRET=os.environ.get("GOOGLE_CLIENT_SECRET", ""),
@@ -74,9 +132,16 @@ def create_app(test_config=None):
         ADMIN_EMAIL=os.environ.get("ADMIN_EMAIL", "").strip().lower(),
         ADMIN_PASSWORD=os.environ.get("ADMIN_PASSWORD", ""),
         MAX_CONTENT_LENGTH=1024 * 1024,
+        RATE_LIMIT_WINDOW_SECONDS=int(os.environ.get("RATE_LIMIT_WINDOW_SECONDS", "60")),
+        RATE_LIMIT_LOGIN_MAX=int(os.environ.get("RATE_LIMIT_LOGIN_MAX", "20")),
+        RATE_LIMIT_REGISTER_MAX=int(os.environ.get("RATE_LIMIT_REGISTER_MAX", "10")),
+        RATE_LIMIT_RESET_MAX=int(os.environ.get("RATE_LIMIT_RESET_MAX", "10")),
     )
     if test_config:
         app.config.update(test_config)
+    app.config["SQLALCHEMY_DATABASE_URI"] = _normalize_database_url(
+        app.config["SQLALCHEMY_DATABASE_URI"]
+    )
     if not app.config["SECRET_KEY"] or app.config["SECRET_KEY"] == "replace-with-a-long-random-secret":
         raise RuntimeError("Set a unique SECRET_KEY in .env or the process environment.")
     public_origin = urlsplit(app.config["PUBLIC_ORIGIN"])
@@ -99,6 +164,10 @@ def create_app(test_config=None):
 
     db.init_app(app)
     with app.app_context():
+        if not app.testing and db.engine.dialect.name != "sqlite":
+            db.create_all()
+            _seed_domain_roles()
+            db.session.commit()
         _migrate_prescription_cancellations()
     oauth.init_app(app)
     if app.config["GOOGLE_CLIENT_ID"] and app.config["GOOGLE_CLIENT_SECRET"]:
@@ -126,12 +195,28 @@ def create_app(test_config=None):
             return "Bad Request", 400
         return render_template("error.html", code=400, message=getattr(error, "description", "Noto‘g‘ri so‘rov.")), 400
 
+    @app.errorhandler(429)
+    def too_many_requests(error):
+        return (
+            render_template(
+                "error.html",
+                code=429,
+                message=getattr(
+                    error,
+                    "description",
+                    "Juda ko‘p so‘rov yuborildi. Birozdan keyin urinib ko‘ring.",
+                ),
+            ),
+            429,
+        )
+
     @app.cli.command("init-db")
     def init_db_command():
         """Create tables and optionally bootstrap an administrator from environment settings."""
         import click
 
-        _migrate_phone_auth()
+        if db.engine.dialect.name == "sqlite":
+            _migrate_phone_auth()
         db.create_all()
         _migrate_admin_bootstrap()
         _migrate_legacy_platform_admins()
@@ -170,15 +255,20 @@ def create_app(test_config=None):
             )
         _require_admin_bootstrap_schema(click)
         existing_phone = db.session.execute(
-            text("SELECT 1 FROM user WHERE phone_number = :phone LIMIT 1"),
-            {"phone": normalized_phone},
+            select(literal(1))
+            .select_from(_USER_LOOKUP_TABLE)
+            .where(_USER_LOOKUP_TABLE.c.phone_number == normalized_phone)
+            .limit(1)
         ).first()
         if existing_phone:
             raise click.ClickException(
                 "That phone already belongs to an account; no account was changed."
             )
         existing_admin = db.session.execute(
-            text("SELECT 1 FROM user WHERE is_platform_admin = 1 LIMIT 1")
+            select(literal(1))
+            .select_from(_USER_LOOKUP_TABLE)
+            .where(_USER_LOOKUP_TABLE.c.is_platform_admin.is_(True))
+            .limit(1)
         ).first()
         if existing_admin:
             raise click.ClickException(
@@ -226,7 +316,7 @@ def create_app(test_config=None):
         if backup_path:
             click.echo(f"Database backup: {backup_path}")
         else:
-            click.echo("Database backup skipped for the in-memory test database.")
+            click.echo("Database backup skipped (not a file-backed SQLite database).")
 
     @app.cli.command("recover-admin")
     @click.option("--phone", required=True, help="Phone linked to the platform administrator.")
@@ -255,11 +345,13 @@ def create_app(test_config=None):
             )
         _require_admin_bootstrap_schema(click)
         existing_admin = db.session.execute(
-            text(
-                "SELECT id FROM user "
-                "WHERE phone_number = :phone AND is_platform_admin = 1 LIMIT 1"
-            ),
-            {"phone": normalized_phone},
+            select(_USER_LOOKUP_TABLE.c.id)
+            .select_from(_USER_LOOKUP_TABLE)
+            .where(
+                _USER_LOOKUP_TABLE.c.phone_number == normalized_phone,
+                _USER_LOOKUP_TABLE.c.is_platform_admin.is_(True),
+            )
+            .limit(1)
         ).first()
         if not existing_admin:
             raise click.ClickException(
@@ -307,12 +399,13 @@ def create_app(test_config=None):
         if backup_path:
             click.echo(f"Database backup: {backup_path}")
         else:
-            click.echo("Database backup skipped for the in-memory test database.")
+            click.echo("Database backup skipped (not a file-backed SQLite database).")
 
     @app.cli.command("create-tables")
     def create_tables_command():
         """Create database tables without initializing admin accounts."""
-        _migrate_phone_auth()
+        if db.engine.dialect.name == "sqlite":
+            _migrate_phone_auth()
         db.create_all()
         _migrate_legacy_platform_admins()
         _migrate_prescription_cancellations()
@@ -335,7 +428,7 @@ def create_app(test_config=None):
         if backup_path:
             click.echo(f"Database backup: {backup_path}")
         else:
-            click.echo("Database backup skipped for the in-memory test database.")
+            click.echo("Database backup skipped (not a file-backed SQLite database).")
 
     @app.cli.command("migrate-phone-auth")
     def migrate_phone_auth_command():
@@ -355,10 +448,6 @@ def create_app(test_config=None):
 
 
 def _require_admin_bootstrap_schema(click_module):
-    if db.engine.dialect.name != "sqlite":
-        raise click_module.ClickException(
-            "Administrator bootstrap currently supports SQLite only."
-        )
     inspector = inspect(db.engine)
     tables = set(inspector.get_table_names())
     required_tables = {
@@ -395,9 +484,7 @@ def _require_admin_bootstrap_schema(click_module):
 
 def _create_admin_database_backup(app, click_module):
     if db.engine.dialect.name != "sqlite":
-        raise click_module.ClickException(
-            "A verified SQLite backup is required before administrator changes."
-        )
+        return None
     database_name = db.engine.url.database
     if database_name == ":memory:" and app.testing:
         return None
@@ -765,6 +852,10 @@ def _migrate_prescription_cancellations():
 
 
 def _migrate_legacy_platform_admins():
+    if db.engine.dialect.name != "sqlite":
+        _seed_domain_roles()
+        db.session.commit()
+        return
     inspector = inspect(db.engine)
     if "user" not in inspector.get_table_names():
         return
@@ -782,15 +873,7 @@ def _migrate_legacy_platform_admins():
             "WHERE role = 'admin'"
         )
     )
-    role_descriptions = {
-        "patient": "Bemor: faqat o‘z retseptlarini ko‘rish.",
-        "doctor": "Shifokor: biriktirilgan bemorlar uchun retsept yozish.",
-        "pharmacist": "Farmatsevt: retseptni bir marta berilgan deb belgilash.",
-    }
-    for role_name, description in role_descriptions.items():
-        if Role.query.filter_by(name=role_name).first() is None:
-            db.session.add(Role(name=role_name, description=description))
-    db.session.flush()
+    _seed_domain_roles()
     role_ids = {role.name: role.id for role in Role.query.all()}
     user_rows = db.session.execute(text("SELECT id, role FROM user")).all()
     for user_row in user_rows:

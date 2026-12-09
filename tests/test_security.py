@@ -1,3 +1,4 @@
+import os
 import re
 import sqlite3
 import tempfile
@@ -22,6 +23,7 @@ from app import (
     _migrate_admin_bootstrap,
     _migrate_phone_auth,
     _migrate_prescription_cancellations,
+    _normalize_database_url,
     create_app,
     oauth,
 )
@@ -2807,6 +2809,190 @@ class PharmacySecurityTests(unittest.TestCase):
             self.assertIsNone(doctor.locked_until)
             self.assertEqual(Prescription.query.count(), 2)
 
+    def test_ip_rate_limit_blocks_excessive_login_register_and_reset_requests(self):
+        app = create_app(
+            {
+                "TESTING": True,
+                "SECRET_KEY": "test-key-not-for-production",
+                "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
+                "TRUSTED_HOSTS": None,
+                "RATE_LIMIT_WINDOW_SECONDS": 60,
+                "RATE_LIMIT_LOGIN_MAX": 3,
+                "RATE_LIMIT_REGISTER_MAX": 2,
+                "RATE_LIMIT_RESET_MAX": 2,
+            }
+        )
+        try:
+            with app.app_context():
+                db.create_all()
+            client = app.test_client()
+            login_page = client.get("/auth/login")
+            csrf = re.search(
+                rb'name="csrf_token" value="([^"]+)"', login_page.data
+            ).group(1).decode()
+
+            for _ in range(3):
+                resp = client.post(
+                    "/auth/login",
+                    data={
+                        "csrf_token": csrf,
+                        "identifier": "+998901234567",
+                        "password": "WrongPassword!1",
+                    },
+                    environ_base={"REMOTE_ADDR": "198.51.100.10"},
+                )
+                self.assertEqual(resp.status_code, 200)
+            blocked_login = client.post(
+                "/auth/login",
+                data={
+                    "csrf_token": csrf,
+                    "identifier": "+998901234567",
+                    "password": "WrongPassword!1",
+                },
+                environ_base={"REMOTE_ADDR": "198.51.100.10"},
+            )
+            self.assertEqual(blocked_login.status_code, 429)
+
+            other_ip_login = client.post(
+                "/auth/login",
+                data={
+                    "csrf_token": csrf,
+                    "identifier": "+998901234567",
+                    "password": "WrongPassword!1",
+                },
+                environ_base={"REMOTE_ADDR": "198.51.100.11"},
+            )
+            self.assertEqual(other_ip_login.status_code, 200)
+
+            for _ in range(2):
+                resp = client.post(
+                    "/auth/register",
+                    data={
+                        "csrf_token": csrf,
+                        "name": "Rate Test",
+                        "phone_number": "bad-phone",
+                        "password": "SyntheticSecure!2026",
+                    },
+                    environ_base={"REMOTE_ADDR": "198.51.100.10"},
+                )
+                self.assertEqual(resp.status_code, 200)
+            blocked_register = client.post(
+                "/auth/register",
+                data={
+                    "csrf_token": csrf,
+                    "name": "Rate Test",
+                    "phone_number": "bad-phone",
+                    "password": "SyntheticSecure!2026",
+                },
+                environ_base={"REMOTE_ADDR": "198.51.100.10"},
+            )
+            self.assertEqual(blocked_register.status_code, 429)
+
+            for _ in range(2):
+                resp = client.post(
+                    "/auth/forgot-password",
+                    data={"csrf_token": csrf, "identifier": "+998901234567"},
+                    environ_base={"REMOTE_ADDR": "198.51.100.10"},
+                )
+                self.assertEqual(resp.status_code, 302)
+            blocked_reset = client.post(
+                "/auth/forgot-password",
+                data={"csrf_token": csrf, "identifier": "+998901234567"},
+                environ_base={"REMOTE_ADDR": "198.51.100.10"},
+            )
+            self.assertEqual(blocked_reset.status_code, 429)
+            with app.app_context():
+                self.assertEqual(
+                    AuditLog.query.filter_by(
+                        event="rate_limit_exceeded", result="denied"
+                    ).count(),
+                    3,
+                )
+        finally:
+            with app.app_context():
+                db.session.remove()
+                db.engine.dispose()
+
+    def test_inactive_pending_user_login_attempts_do_not_trigger_lockout(self):
+        csrf = self._csrf()
+        created = self.client.post(
+            "/auth/register",
+            data={
+                "csrf_token": csrf,
+                "name": "Pending Doctor",
+                "phone_number": "+998 90 777 88 99",
+                "password": "SyntheticSecure!2026",
+                "role": "doctor",
+            },
+        )
+        self.assertEqual(created.status_code, 302)
+
+        for idx in range(6):
+            attempt = self._login(
+                "+998907778899",
+                password="SyntheticSecure!2026" if idx % 2 == 0 else "WrongPass!1",
+                role="doctor",
+            )
+            self.assertEqual(attempt.status_code, 200)
+            self.assertIn(b"Kirish amalga oshmadi", attempt.data)
+
+        with self.app.app_context():
+            pending = User.query.filter_by(phone_number="+998907778899").one()
+            pending_id = pending.id
+            self.assertFalse(pending.is_active)
+            self.assertEqual(pending.failed_logins, 0)
+            self.assertIsNone(pending.locked_until)
+
+        self._login_as("admin@example.test")
+        approved = self.client.post(
+            f"/admin/users/{pending_id}/approve-role",
+            data={"csrf_token": self._csrf()},
+        )
+        self.assertEqual(approved.status_code, 302)
+
+        logged_in = self._login(
+            "+998907778899",
+            password="SyntheticSecure!2026",
+            role="doctor",
+        )
+        self.assertEqual(logged_in.status_code, 302)
+        self.assertEqual(logged_in.headers["Location"], "/dashboard")
+
+    def test_password_reset_clears_lockout_and_must_change_password(self):
+        raw_token = "reset-clears-lockout-token"
+        with self.app.app_context():
+            patient = db.session.get(User, self.patient_id)
+            patient.failed_logins = 5
+            patient.locked_until = utcnow() + timedelta(minutes=15)
+            patient.must_change_password = True
+            db.session.add(
+                PasswordReset(
+                    user_id=self.patient_id,
+                    token_hash=token_digest(raw_token),
+                    expires_at=utcnow() + timedelta(minutes=15),
+                )
+            )
+            db.session.commit()
+
+        page = self.client.get(f"/auth/reset-password/{raw_token}")
+        self.assertEqual(page.status_code, 200)
+        csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+        reset_resp = self.client.post(
+            f"/auth/reset-password/{raw_token}",
+            data={"csrf_token": csrf, "password": "RecoveredPassword!2026"},
+        )
+        self.assertEqual(reset_resp.status_code, 302)
+
+        with self.app.app_context():
+            patient = db.session.get(User, self.patient_id)
+            self.assertEqual(patient.failed_logins, 0)
+            self.assertIsNone(patient.locked_until)
+            self.assertFalse(patient.must_change_password)
+
+        logged_in = self._login("patient@example.test", password="RecoveredPassword!2026")
+        self.assertEqual(logged_in.status_code, 302)
+        self.assertEqual(logged_in.headers["Location"], "/dashboard")
+
     def test_backup_totp_code_is_consumed_after_use(self):
         backup_code = "A1B2C3D4E5"
         with self.app.app_context(), self.app.test_request_context("/auth/login"):
@@ -2907,6 +3093,63 @@ class PharmacySecurityTests(unittest.TestCase):
         with self.app.app_context():
             doctor = User.query.filter_by(email="doctor@example.test").one()
             self.assertFalse(pyotp.TOTP(doctor.totp_secret).verify("000000"))
+
+    def test_normalize_database_url_maps_postgres_schemes_to_psycopg(self):
+        self.assertEqual(
+            _normalize_database_url("postgres://user:pass@host/db?sslmode=require"),
+            "postgresql+psycopg://user:pass@host/db?sslmode=require",
+        )
+        self.assertEqual(
+            _normalize_database_url("postgresql://user:pass@host/db"),
+            "postgresql+psycopg://user:pass@host/db",
+        )
+        self.assertEqual(
+            _normalize_database_url("postgresql+psycopg://user:pass@host/db"),
+            "postgresql+psycopg://user:pass@host/db",
+        )
+        self.assertEqual(
+            _normalize_database_url("sqlite:///pharmacy.db"),
+            "sqlite:///pharmacy.db",
+        )
+
+    def test_vercel_environment_sets_https_origin_trusted_hosts_and_secure_cookie(self):
+        env_overrides = {
+            "VERCEL": "1",
+            "VERCEL_URL": "dorixona-preview.vercel.app",
+            "VERCEL_PROJECT_PRODUCTION_URL": "dorixona.vercel.app",
+            "SECRET_KEY": "test-key-not-for-production",
+        }
+        with (
+            patch("app.load_dotenv"),
+            patch.dict(os.environ, env_overrides, clear=False),
+        ):
+            for key in ("COOKIE_SECURE", "PUBLIC_ORIGIN", "TRUSTED_HOSTS"):
+                os.environ.pop(key, None)
+            app = create_app(
+                {
+                    "TESTING": True,
+                    "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
+                }
+            )
+        try:
+            self.assertEqual(app.config["PUBLIC_ORIGIN"], "https://dorixona.vercel.app")
+            self.assertTrue(app.config["COOKIE_SECURE"])
+            self.assertTrue(app.config["SESSION_COOKIE_SECURE"])
+            self.assertIn("dorixona.vercel.app", app.config["TRUSTED_HOSTS"])
+            self.assertIn("dorixona-preview.vercel.app", app.config["TRUSTED_HOSTS"])
+            client = app.test_client()
+            self.assertEqual(
+                client.get("/", headers={"Host": "dorixona.vercel.app"}).status_code,
+                200,
+            )
+            self.assertEqual(
+                client.get("/", headers={"Host": "attacker.example"}).status_code,
+                400,
+            )
+        finally:
+            with app.app_context():
+                db.session.remove()
+                db.engine.dispose()
 
 
 if __name__ == "__main__":

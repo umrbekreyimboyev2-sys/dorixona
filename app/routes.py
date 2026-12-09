@@ -47,6 +47,7 @@ from .security import (
     audit,
     clear_failed_auth_attempts,
     create_auth_session,
+    enforce_ip_rate_limit,
     hash_password,
     is_user_locked,
     normalize_uz_phone,
@@ -133,6 +134,7 @@ def _send_reset_email(user, raw_token):
 @auth_bp.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
+        enforce_ip_rate_limit("register", current_app.config["RATE_LIMIT_REGISTER_MAX"])
         name = request.form.get("name", "").strip()
         phone_number = normalize_uz_phone(request.form.get("phone_number", ""))
         recovery_email = request.form.get("recovery_email", "").strip().lower()
@@ -198,6 +200,7 @@ def register():
 @auth_bp.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
+        enforce_ip_rate_limit("login", current_app.config["RATE_LIMIT_LOGIN_MAX"])
         identifier = (
             request.form.get("identifier")
             or request.form.get("phone_number")
@@ -208,9 +211,10 @@ def login():
         user = _find_auth_user(identifier)
         now = utcnow()
         is_locked = is_user_locked(user, now)
+        is_inactive = bool(user and not user.is_active)
         password_ok = bool(
             user
-            and user.is_active
+            and not is_inactive
             and user.password_hash
             and not is_locked
             and verify_password(user.password_hash, password)
@@ -242,7 +246,14 @@ def login():
             and (not user.totp_enabled or verify_totp(user, totp_code))
         )
         if not mfa_ok:
-            if user and not is_locked:
+            if is_inactive:
+                event = (
+                    "login_blocked_user"
+                    if user.password_hash and verify_password(user.password_hash, password)
+                    else "login_failed"
+                )
+                audit(event, "denied", user_id=user.id)
+            elif user and not is_locked:
                 record_failed_auth_attempt(user, now)
                 if password_ok and role_ok and user.totp_enabled:
                     audit("totp_verified", "denied", user_id=user.id)
@@ -337,6 +348,7 @@ def logout_all():
 @auth_bp.route("/forgot-password", methods=["GET", "POST"])
 def forgot_password():
     if request.method == "POST":
+        enforce_ip_rate_limit("forgot_password", current_app.config["RATE_LIMIT_RESET_MAX"])
         identifier = (
             request.form.get("identifier")
             or request.form.get("email", "")
@@ -388,6 +400,7 @@ def reset_password(token):
     reset = PasswordReset.query.filter_by(token_hash=token_digest(token)).first()
     valid = bool(reset and not reset.used_at and as_utc(reset.expires_at) > utcnow())
     if request.method == "POST":
+        enforce_ip_rate_limit("reset_password", current_app.config["RATE_LIMIT_RESET_MAX"])
         password = _password_from_request()
         error = validate_password(password)
         if not valid:
@@ -397,6 +410,8 @@ def reset_password(token):
         else:
             reset.used_at = utcnow()
             reset.user.password_hash = hash_password(password)
+            clear_failed_auth_attempts(reset.user)
+            reset.user.must_change_password = False
             PasswordReset.query.filter_by(user_id=reset.user_id, used_at=None).update(
                 {PasswordReset.used_at: utcnow()}, synchronize_session=False
             )

@@ -2,6 +2,8 @@ import hashlib
 import re
 import secrets
 import string
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
@@ -63,6 +65,34 @@ def clear_failed_auth_attempts(user):
     """Reset the failed-attempt counter and temporary lockout after success."""
     user.failed_logins = 0
     user.locked_until = None
+
+
+def enforce_ip_rate_limit(bucket, max_requests, window_seconds=None):
+    """Enforce a per-IP sliding-window limit stored on the Flask app."""
+    if max_requests <= 0:
+        return
+    window = window_seconds or current_app.config.get("RATE_LIMIT_WINDOW_SECONDS", 60)
+    state = current_app.extensions.setdefault(
+        "ip_rate_limits",
+        {"lock": threading.Lock(), "hits": {}},
+    )
+    ip_address = request.remote_addr or "unknown"
+    key = (bucket, ip_address)
+    now = time.monotonic()
+    cutoff = now - window
+    with state["lock"]:
+        timestamps = [ts for ts in state["hits"].get(key, ()) if ts > cutoff]
+        if len(timestamps) >= max_requests:
+            state["hits"][key] = timestamps
+            exceeded = True
+        else:
+            timestamps.append(now)
+            state["hits"][key] = timestamps
+            exceeded = False
+    if exceeded:
+        audit("rate_limit_exceeded", "denied", details=f"{bucket}:{request.path}")
+        db.session.commit()
+        abort(429, description="Juda ko‘p urinish. Birozdan keyin qayta urinib ko‘ring.")
 
 
 def normalize_uz_phone(phone):

@@ -28,6 +28,25 @@ python run.py
 
 Mavjud SQLite bazasini yangi telefon sxemasiga o‘tkazish uchun, ilovani qayta ishga tushirishdan oldin rejalashtirilgan texnik oynada bazaning zaxira nusxasini yarating va `python -m flask --app wsgi:app migrate-phone-auth` buyrug‘ini bajaring. Migratsiya tranzaksiyada ishlaydi, foydalanuvchi yozuvlari va mavjud indekslarni saqlaydi, eski TOTP holatini `TwoFactor` jadvaliga ko‘chiradi hamda tashqi kalitlarni tekshiradi; xato bo‘lsa rollback qiladi. `init-db` va `create-tables` ham shu sxemani qo‘llaydi. `init-db` mavjud jadval va yozuvlarni o‘chirmaydi: yangi jadvallarni yaratadi, eski `role=admin` yozuvlarini domen `patient` + alohida platform-admin bayrog‘iga ko‘chiradi, `Role`/`UserRole` bog‘lanishlarini to‘ldiradi, eski TOTP maydonlarini `TwoFactor` jadvaliga ko‘chiradi va avval berilgan retseptlar uchun bir martalik berish yozuvlarini backfill qiladi. `python run.py` `run.py` papkasidagi `__main__.py` orqali ilovani ishga tushiradi. WSGI serverlari uchun `wsgi.py` dagi `app` obyektidan foydalaning. Ilova `http://127.0.0.1:5000` manzilida ishga tushadi. Lokal HTTP demoda cookie uchun `COOKIE_SECURE=false`; HTTPS muhitida `COOKIE_SECURE=true` qilib qo‘ying. Maxfiy qiymatlarni `.env` faylida saqlang va repozitoriyga yubormang.
 
+### Vercel + PostgreSQL (Neon/Supabase) ga deploy qilish
+
+Vercel serverless muhitida lokal SQLite fayli saqlanmaydi; shu sabab tashqi PostgreSQL bazasi kerak (`api/index.py` va `vercel.json` tayyorlangan):
+
+1. Neon yoki Supabase da PostgreSQL bazasi yarating va ulanish URL ini oling (`postgresql://...?sslmode=require`).
+2. Vercel Project Settings → Environment Variables ga qo‘shing:
+   - `SECRET_KEY` — uzun tasodifiy kalit
+   - `DATABASE_URL` — PostgreSQL ulanish URL i
+   - `COOKIE_SECURE=true`
+   - `PUBLIC_ORIGIN=https://<loyiha-nomi>.vercel.app`
+   - `TRUSTED_HOSTS=<loyiha-nomi>.vercel.app`
+3. Deploydan so‘ng lokal terminaldan bir marta PostgreSQL bazasiga administrator qo‘shish uchun:
+
+```powershell
+$env:DATABASE_URL="postgresql://..."
+.\.venv\Scripts\python.exe -m flask --app wsgi:app bootstrap-admin --phone "+998 90 123 45 67"
+Remove-Item Env:DATABASE_URL
+```
+
 ### Telefon-only administratorni xavfsiz yaratish
 
 Komandalarni Windows PowerShell’da loyiha papkasidan bajaring. Schema migration komandasi SQLite backup nusxasini yaratadi, nusxani `integrity_check` va foydalanuvchi/retsept qatorlari bilan tekshiradi, so‘ng mavjud foydalanuvchilarga `must_change_password=false` standartli bitta ustun qo‘shadi:
