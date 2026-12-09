@@ -1,0 +1,2 @@
+# dorixona
+dorixona uchun boshqaruv
